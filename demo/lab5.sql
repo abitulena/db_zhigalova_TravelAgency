@@ -77,3 +77,31 @@ SELECT indexrelid::regclass AS index_name, pg_size_pretty(pg_relation_size(index
 FROM pg_index
 WHERE indrelid IN ('bookings'::regclass, 'reviews'::regclass, 'clients'::regclass)
 ORDER BY pg_relation_size(indexrelid) DESC;
+
+
+-- ============================================================
+-- ★★ (б) Секционирование по дате
+-- ============================================================
+
+-- План по секционированной таблице: читается только нужная секция
+-- expect: plan index
+EXPLAIN ANALYZE
+SELECT * FROM tickets_part
+WHERE sold_at >= '2026-10-01' AND sold_at < '2026-11-01'
+  AND session_id = 42;
+
+-- Сравнение: без диапазона по дате — читаются все секции
+-- expect: plan seq
+EXPLAIN ANALYZE
+SELECT * FROM tickets_part
+WHERE session_id = 42;
+
+-- Размеры секций
+SELECT
+    c.relname AS partition,
+    pg_size_pretty(pg_relation_size(c.oid)) AS size
+FROM pg_class c
+JOIN pg_inherits i ON i.inhrelid = c.oid
+JOIN pg_class p ON p.oid = i.inhparent
+WHERE p.relname = 'tickets_part'
+ORDER BY c.relname;
