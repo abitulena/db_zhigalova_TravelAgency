@@ -95,6 +95,13 @@ erDiagram
         int tour_id PK, FK
         int tag_id PK, FK
     }
+    tickets_part {
+        bigint ticket_id PK
+        int session_id
+        int seat_id
+        int price
+        timestamptz sold_at
+    }
 ```
 
 Связующая таблица — `tour_tag_links`: два внешних ключа (`tour_id`, `tag_id`)
@@ -292,8 +299,8 @@ erDiagram
 
 | Запрос | План | Время |
 | --- | --- | --- |
-| `WHERE sold_at >= '2026-10-01' AND sold_at < '2026-11-01' AND session_id = 42` | `Append` → `Index Scan` только `tickets_part_2026_10` | X мс |
-| `WHERE session_id = 42` (без даты) | `Append` по всем 3 секциям | Y мс |
+| `WHERE sold_at >= '2026-10-01' AND sold_at < '2026-11-01' AND session_id = 42` | `Append` → `Bitmap Index Scan` только `tickets_part_2026_10` | 0.471 мс |
+| `WHERE session_id = 42` (без даты) | `Append` по всем 3 секциям | 1.439 мс |
 
 Вывод: при условии по ключу секционирования планировщик отсекает лишние секции (partition pruning)
 и читает только нужную — меньше страниц, быстрее запрос.
