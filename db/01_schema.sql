@@ -23,6 +23,7 @@ CREATE TABLE tours (
     starts_at timestamptz NOT NULL,
     ends_at   timestamptz NOT NULL,
     price     numeric(10,2) NOT NULL CHECK (price > 0),
+    updated_at timestamptz NOT NULL DEFAULT now(),   -- заполняет триггер из лабы 3
     CHECK (ends_at > starts_at)
 );
 
@@ -45,4 +46,15 @@ CREATE TABLE tour_tag_links (
     tour_id integer NOT NULL REFERENCES tours     (id) ON DELETE CASCADE,
     tag_id  integer NOT NULL REFERENCES tour_tags (id) ON DELETE CASCADE,
     PRIMARY KEY (tour_id, tag_id)
+);
+
+-- Отзывы. Таблица создаётся здесь, а не в 10_views.sql: на неё ссылается 03_generate.sql,
+-- а скрипты db/ выполняются по порядку имён.
+CREATE TABLE reviews (
+    id         integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    client_id  integer NOT NULL REFERENCES clients (id) ON DELETE CASCADE,
+    tour_id    integer NOT NULL REFERENCES tours   (id) ON DELETE CASCADE,
+    rating     integer NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    comment    text,
+    created_at timestamptz NOT NULL DEFAULT now()
 );
