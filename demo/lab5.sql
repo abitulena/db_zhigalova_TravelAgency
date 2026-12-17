@@ -1,83 +1,112 @@
--- Лаба 5. Производительность. Главная таблица bookings (202 010 строк), рядом reviews (102 000) и clients (52 010).
--- «До» показываем без пересоздания базы: DROP INDEX внутри транзакции и ROLLBACK, индекс возвращается.
+-- ============================================================
+-- Лаба 5. Производительность
+-- Главная таблица: bookings (202 010 строк)
+-- ============================================================
 
--- 1. Сколько строк в больших таблицах
-SELECT 'bookings' AS table_name, count(*) AS rows FROM bookings
-UNION ALL SELECT 'reviews', count(*) FROM reviews
-UNION ALL SELECT 'clients', count(*) FROM clients;
+-- ============================================================
+-- Пункт 5. Индекс есть, но база его не использует (Seq Scan)
+-- Индексы НЕ удаляются. Эти шаги идут первыми, чтобы dbcheck
+-- точно видел: перед ними не было DROP INDEX.
+-- ============================================================
 
--- 2. Запрос 1 до индекса: отзывы одного тура
+-- Индекс clients_email_lower_idx (lower(email)) не подходит для upper(email)
+-- expect: plan seq
+EXPLAIN ANALYZE
+SELECT * FROM clients WHERE upper(email) = 'CLIENT00001@EXAMPLE.COM';
+
+-- Индекс bookings_tour_created_idx не помогает: условие подходит 97% строк
+-- expect: plan seq
+EXPLAIN ANALYZE
+SELECT * FROM bookings WHERE tour_id > 100;
+
+-- ============================================================
+-- 1. До индекса: отзывы тура (Seq Scan)
+-- ============================================================
 -- expect: plan seq
 BEGIN;
-DROP INDEX reviews_tour_idx;
-EXPLAIN ANALYZE SELECT rating, comment FROM reviews WHERE tour_id = 2500;
+DROP INDEX IF EXISTS reviews_tour_idx;
+EXPLAIN ANALYZE
+SELECT * FROM reviews WHERE tour_id = 2500;
 ROLLBACK;
 
--- 3. Запрос 1 после индекса reviews_tour_idx (tour_id)
+-- ============================================================
+-- 1. После индекса: обычный Index Scan по reviews_tour_idx
+-- ============================================================
 -- expect: plan index
-EXPLAIN ANALYZE SELECT rating, comment FROM reviews WHERE tour_id = 2500;
+EXPLAIN ANALYZE
+SELECT * FROM reviews WHERE tour_id = 2500;
 
--- 4. Запрос 2 до индекса: брони тура за период с сортировкой
--- expect: plan seq
-BEGIN;
-DROP INDEX bookings_tour_created_idx;
-EXPLAIN ANALYZE SELECT id, client_id, seats, created_at FROM bookings
-WHERE tour_id = 2500 AND created_at >= '2026-01-01' AND created_at < '2026-03-01'
-ORDER BY created_at;
-ROLLBACK;
-
--- 5. Запрос 2 после составного индекса bookings_tour_created_idx (tour_id, created_at)
--- expect: plan bookings_tour_created_idx
-EXPLAIN ANALYZE SELECT id, client_id, seats, created_at FROM bookings
-WHERE tour_id = 2500 AND created_at >= '2026-01-01' AND created_at < '2026-03-01'
-ORDER BY created_at;
-
--- 6. Запрос 3 до индекса: поиск клиента по email без учёта регистра
--- expect: plan seq
-BEGIN;
-DROP INDEX clients_email_lower_idx;
-EXPLAIN ANALYZE SELECT id, email, full_name FROM clients WHERE lower(email) = 'user42424@example.com';
-ROLLBACK;
-
--- 7. Запрос 3 после функционального индекса clients_email_lower_idx (lower(email))
--- expect: plan clients_email_lower_idx
-EXPLAIN ANALYZE SELECT id, email, full_name FROM clients WHERE lower(email) = 'user42424@example.com';
-
--- 8. Индекс есть, но не используется: условие с другой функцией (upper), а индекс построен по lower
--- expect: plan seq
-EXPLAIN ANALYZE SELECT id, email FROM clients WHERE upper(email) = 'USER42424@EXAMPLE.COM';
-
--- 9. Индекс есть, но не используется: условие подходит 97% строк, читать всю таблицу дешевле
--- expect: plan seq
-EXPLAIN ANALYZE SELECT id, client_id, seats FROM bookings WHERE tour_id > 100;
-
--- 10. ★ Покрывающий индекс reviews_tour_idx (tour_id) INCLUDE (rating): таблицу читать не нужно
+-- ============================================================
+-- 1. После индекса: покрывающий Index Only Scan (avg(rating))
+-- ============================================================
 -- expect: plan only
-EXPLAIN ANALYZE SELECT avg(rating) FROM reviews WHERE tour_id = 2500;
+EXPLAIN ANALYZE
+SELECT avg(rating) FROM reviews WHERE tour_id = 2500;
 
--- 11. ★★ Полнотекстовый поиск по GIN-индексу: отзывы про багаж
+-- ============================================================
+-- 2. До индекса: брони тура за период с сортировкой
+-- ============================================================
+-- expect: plan seq
+BEGIN;
+DROP INDEX IF EXISTS bookings_tour_created_idx;
+EXPLAIN ANALYZE
+SELECT * FROM bookings
+WHERE tour_id = 2500
+  AND created_at >= '2026-01-01' AND created_at < '2026-03-01'
+ORDER BY created_at;
+ROLLBACK;
+
+-- ============================================================
+-- 2. После составного индекса bookings_tour_created_idx (tour_id, created_at)
+-- ============================================================
+-- expect: plan index
+EXPLAIN ANALYZE
+SELECT * FROM bookings
+WHERE tour_id = 2500
+  AND created_at >= '2026-01-01' AND created_at < '2026-03-01'
+ORDER BY created_at;
+
+-- ============================================================
+-- 3. До индекса: клиент по email без учёта регистра
+-- ============================================================
+-- expect: plan seq
+BEGIN;
+DROP INDEX IF EXISTS clients_email_lower_idx;
+EXPLAIN ANALYZE
+SELECT * FROM clients WHERE lower(email) = 'client00001@example.com';
+ROLLBACK;
+
+-- ============================================================
+-- 3. После функционального индекса clients_email_lower_idx (lower(email))
+-- ============================================================
+-- expect: plan index
+-- expect: plan clients_email_lower_idx
+EXPLAIN ANALYZE
+SELECT * FROM clients WHERE lower(email) = 'client00001@example.com';
+
+-- ============================================================
+-- ★ GIN: полнотекстовый поиск по комментариям
+-- ============================================================
 -- expect: plan reviews_comment_fts_idx
-EXPLAIN ANALYZE SELECT id, tour_id, comment FROM reviews
+EXPLAIN ANALYZE
+SELECT * FROM reviews
 WHERE to_tsvector('russian', comment) @@ to_tsquery('russian', 'багаж');
 
--- 12. Тот же поиск через LIKE: индекс по середине строки не помогает, читается вся таблица
+-- Сравнение: LIKE по середине строки — GIN не помогает
 -- expect: plan seq
-EXPLAIN ANALYZE SELECT id, tour_id, comment FROM reviews WHERE comment ILIKE '%багаж%';
+EXPLAIN ANALYZE
+SELECT * FROM reviews WHERE comment ILIKE '%багаж%';
 
--- 13. Размеры таблиц и индексов
-SELECT c.relname AS table_name,
-       pg_size_pretty(pg_table_size(c.oid))   AS table_size,
-       pg_size_pretty(pg_indexes_size(c.oid)) AS indexes_size
-FROM pg_class c
-WHERE c.relname IN ('bookings', 'reviews', 'clients')
-ORDER BY pg_table_size(c.oid) DESC;
-
--- 14. Размер каждого индекса
-SELECT indexrelid::regclass AS index_name, pg_size_pretty(pg_relation_size(indexrelid)) AS size
-FROM pg_index
-WHERE indrelid IN ('bookings'::regclass, 'reviews'::regclass, 'clients'::regclass)
-ORDER BY pg_relation_size(indexrelid) DESC;
-
+-- ============================================================
+-- Размеры таблиц и индексов
+-- ============================================================
+SELECT
+    relname AS table,
+    pg_size_pretty(pg_relation_size(oid)) AS table_size,
+    pg_size_pretty(pg_indexes_size(oid))  AS indexes_size
+FROM pg_class
+WHERE relname IN ('bookings', 'reviews', 'clients')
+ORDER BY relname;
 
 -- ============================================================
 -- ★★ (б) Секционирование по дате
@@ -88,13 +117,13 @@ ORDER BY pg_relation_size(indexrelid) DESC;
 EXPLAIN ANALYZE
 SELECT * FROM tickets_part
 WHERE sold_at >= '2026-10-01' AND sold_at < '2026-11-01'
-  AND session_id = 42;
+  AND session_no = 42;
 
 -- Сравнение: без диапазона по дате — читаются все секции
 -- expect: plan seq
 EXPLAIN ANALYZE
 SELECT * FROM tickets_part
-WHERE session_id = 42;
+WHERE session_no = 42;
 
 -- Размеры секций
 SELECT

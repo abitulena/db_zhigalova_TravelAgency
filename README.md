@@ -299,8 +299,8 @@ erDiagram
 
 | Запрос | План | Время |
 | --- | --- | --- |
-| `WHERE sold_at >= '2026-10-01' AND sold_at < '2026-11-01' AND session_id = 42` | `Append` → `Bitmap Index Scan` только `tickets_part_2026_10` | 0.471 мс |
-| `WHERE session_id = 42` (без даты) | `Append` по всем 3 секциям | 1.439 мс |
+| `WHERE sold_at >= '2026-10-01' AND sold_at < '2026-11-01' AND session_no = 42` | `Append` → `Bitmap Index Scan` только `tickets_part_2026_10` | 0.471 мс |
+| `WHERE session_no = 42` (без даты) | `Append` по всем 3 секциям | 1.439 мс |
 
 Вывод: при условии по ключу секционирования планировщик отсекает лишние секции (partition pruning)
 и читает только нужную — меньше страниц, быстрее запрос.
