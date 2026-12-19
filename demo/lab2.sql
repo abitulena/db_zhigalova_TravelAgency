@@ -48,11 +48,13 @@ LEFT JOIN bookings b ON b.client_id = cl.id
 WHERE b.id IS NULL;
 ROLLBACK;
 
--- 7. Какие туры не были забронированы ни разу? (LEFT JOIN + IS NULL)
-SELECT t.title
+-- 7. Какие туры не имеют ни одного тега? (LEFT JOIN + IS NULL)
+SELECT t.id, t.title
 FROM tours t
-LEFT JOIN bookings b ON b.tour_id = t.id
-WHERE b.id IS NULL;
+LEFT JOIN tour_tag_links l ON l.tour_id = t.id
+WHERE l.tour_id IS NULL
+ORDER BY t.id
+LIMIT 20;
 
 -- 8. Туры с ценой выше средней по всем турам (подзапрос)
 SELECT title, price
