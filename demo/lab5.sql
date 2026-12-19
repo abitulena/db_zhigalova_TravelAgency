@@ -12,7 +12,7 @@
 -- Индекс clients_email_lower_idx (lower(email)) не подходит для upper(email)
 -- expect: plan seq
 EXPLAIN ANALYZE
-SELECT * FROM clients WHERE upper(email) = 'CLIENT00001@EXAMPLE.COM';
+SELECT * FROM clients WHERE upper(email) = 'CLIENT1@EXAMPLE.COM';
 
 -- Индекс bookings_tour_created_idx не помогает: условие подходит 97% строк
 -- expect: plan seq
@@ -73,19 +73,29 @@ ORDER BY created_at;
 BEGIN;
 DROP INDEX IF EXISTS clients_email_lower_idx;
 EXPLAIN ANALYZE
-SELECT * FROM clients WHERE lower(email) = 'client00001@example.com';
+SELECT * FROM clients WHERE lower(email) = 'client1@example.com';
 ROLLBACK;
 
 -- ============================================================
 -- 3. После функционального индекса clients_email_lower_idx (lower(email))
 -- ============================================================
--- expect: plan index
 -- expect: plan clients_email_lower_idx
 EXPLAIN ANALYZE
-SELECT * FROM clients WHERE lower(email) = 'client00001@example.com';
+SELECT * FROM clients WHERE lower(email) = 'client1@example.com';
 
 -- ============================================================
--- ★ GIN: полнотекстовый поиск по комментариям
+-- 4. До индекса: полнотекстовый поиск по комментариям (Seq Scan)
+-- ============================================================
+-- expect: plan seq
+BEGIN;
+DROP INDEX IF EXISTS reviews_comment_fts_idx;
+EXPLAIN ANALYZE
+SELECT * FROM reviews
+WHERE to_tsvector('russian', comment) @@ to_tsquery('russian', 'багаж');
+ROLLBACK;
+
+-- ============================================================
+-- 4. После GIN-индекса reviews_comment_fts_idx: поиск через @@
 -- ============================================================
 -- expect: plan reviews_comment_fts_idx
 EXPLAIN ANALYZE
