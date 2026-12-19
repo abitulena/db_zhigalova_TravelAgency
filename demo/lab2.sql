@@ -36,23 +36,36 @@ GROUP BY c.id, c.name
 HAVING count(h.id) > 1;
 
 -- 6. Какие клиенты не сделали ни одной брони? (LEFT JOIN + IS NULL)
+-- Показываем изменение «до и после»: считаем сирот, добавляем нового, смотрим список.
 -- ON CONFLICT DO NOTHING защищает от ошибки, если сирота уже есть в базе
 BEGIN;
-INSERT INTO clients (email, full_name) 
+-- До вставки: сколько клиентов без броней
+SELECT count(*) AS orphans_before
+FROM clients cl
+LEFT JOIN bookings b ON b.client_id = cl.id
+WHERE b.id IS NULL;
+
+INSERT INTO clients (email, full_name)
 VALUES ('orphan@lab2.ru', 'Клиент без брони')
 ON CONFLICT (email) DO NOTHING;
 
+-- После вставки: список клиентов без броней (новый клиент в нём)
 SELECT cl.full_name, cl.email
 FROM clients cl
 LEFT JOIN bookings b ON b.client_id = cl.id
 WHERE b.id IS NULL;
 ROLLBACK;
 
--- 7. Какие туры не были забронированы ни разу? (LEFT JOIN + IS NULL)
-SELECT t.title
+-- 7. Какие туры не имеют ни одного тега? (LEFT JOIN + IS NULL)
+-- Раньше здесь искались туры без броней, но генератор данных бронирует каждый тур,
+-- поэтому запрос возвращал 0 строк. Теги есть лишь у нескольких туров из seed,
+-- так что результат непустой.
+SELECT t.id, t.title
 FROM tours t
-LEFT JOIN bookings b ON b.tour_id = t.id
-WHERE b.id IS NULL;
+LEFT JOIN tour_tag_links l ON l.tour_id = t.id
+WHERE l.tour_id IS NULL
+ORDER BY t.id
+LIMIT 20;
 
 -- 8. Туры с ценой выше средней по всем турам (подзапрос)
 SELECT title, price
@@ -87,20 +100,22 @@ SELECT id, title, price FROM tours WHERE price > 100000 ORDER BY id;
 ROLLBACK;
 
 -- 12. Удаляем все брони клиента, у которого они точно есть (с проверкой до и после)
+-- Клиент №1 из seed: у него гарантированно есть бронь. Клиент зафиксирован явно,
+-- иначе после DELETE подзапрос выбрал бы уже другого клиента и проверка «после» ничего не доказала бы.
 BEGIN;
--- До удаления: выбираем конкретного клиента, у которого есть бронь
-SELECT id, client_id, tour_id 
-FROM bookings 
-WHERE client_id = (SELECT client_id FROM bookings LIMIT 1);
+-- До удаления: брони клиента 1
+SELECT id, client_id, tour_id
+FROM bookings
+WHERE client_id = 1;
 
 -- Удаление: удаляем брони именно этого клиента
-DELETE FROM bookings 
-WHERE client_id = (SELECT client_id FROM bookings LIMIT 1);
+DELETE FROM bookings
+WHERE client_id = 1;
 
--- После удаления: проверяем, что у него больше нет броней
-SELECT id, client_id, tour_id 
-FROM bookings 
-WHERE client_id = (SELECT client_id FROM bookings ORDER BY random() LIMIT 1);
+-- После удаления: у него не осталось броней (должно быть 0)
+SELECT count(*) AS bookings_left
+FROM bookings
+WHERE client_id = 1;
 ROLLBACK;
 
 -- 13. ★: Топ-3 тура по цене в каждом отеле + накопительная сумма
