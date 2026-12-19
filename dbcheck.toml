@@ -2,7 +2,7 @@
 
 [project]
 theme = 0                 
-main_table = ""
+main_table = "bookings"   # лаба 5: самая большая таблица, 200 000+ строк
 
 [lab4]
 writer_call = "SELECT book_tour_safe(1, 2, 1)"
